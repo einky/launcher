@@ -39,6 +39,7 @@ KEY_MAP = {
     "up": "Up",
     "down": "Down",
     "enter": "Return",
+    "esc": "Escape",
 }
 
 

@@ -34,6 +34,7 @@ static const char* WIFI_PASS = "toulouse";
 #define BTN_DOWN  33
 #define BTN_RIGHT 26
 #define BTN_ENTER 12  // strapping pin: must read LOW at boot. Button-to-GND wiring satisfies this.
+#define BTN_ESC   14
 
 // 7.5" V2 (T7): GxEPD2_750_T7. For older V1 use GxEPD2_750.
 GxEPD2_BW<GxEPD2_750_T7, GxEPD2_750_T7::HEIGHT / 4> display(
@@ -63,6 +64,7 @@ static Button buttons[] = {
     {BTN_DOWN,  "down",  HIGH, HIGH, 0},
     {BTN_RIGHT, "right", HIGH, HIGH, 0},
     {BTN_ENTER, "enter", HIGH, HIGH, 0},
+    {BTN_ESC,   "esc",   HIGH, HIGH, 0},
 };
 static const uint32_t DEBOUNCE_MS = 30;
 
