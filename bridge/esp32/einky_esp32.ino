@@ -40,10 +40,13 @@ GxEPD2_BW<GxEPD2_750_T7, GxEPD2_750_T7::HEIGHT / 4> display(
     GxEPD2_750_T7(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY));
 
 static const size_t FRAME_BYTES = 800UL * 480UL / 8UL;  // 48000
-static uint8_t frame[FRAME_BYTES];
+static uint8_t frame[FRAME_BYTES];  // reused for full and partial payloads
 static volatile size_t received = 0;
+static volatile size_t expected_bytes = 0;
 static volatile bool frame_complete = false;
 static volatile bool pending = false;
+static volatile bool partial_mode = false;
+static volatile uint16_t region_x = 0, region_y = 0, region_w = 0, region_h = 0;
 
 AsyncWebServer server(80);
 
@@ -111,6 +114,20 @@ void renderFrame() {
   } while (display.nextPage());
   Serial.printf("render: done in %lu ms, BUSY=%d\n",
                 (unsigned long)(millis() - t0), digitalRead(EPD_BUSY));
+}
+
+void renderPartial() {
+  Serial.printf("partial: x=%u y=%u w=%u h=%u (%uB)\n",
+                region_x, region_y, region_w, region_h,
+                (unsigned)((uint32_t)region_w * region_h / 8));
+  uint32_t t0 = millis();
+  display.setPartialWindow(region_x, region_y, region_w, region_h);
+  display.firstPage();
+  do {
+    display.fillScreen(GxEPD_WHITE);
+    display.drawBitmap(region_x, region_y, frame, region_w, region_h, GxEPD_BLACK);
+  } while (display.nextPage());
+  Serial.printf("partial: done in %lu ms\n", (unsigned long)(millis() - t0));
 }
 
 // Self-test pattern: bypasses HTTP/buffer path entirely.
@@ -186,18 +203,81 @@ void setup() {
           Serial.printf("body start: total=%u\n", (unsigned)total);
           received = 0;
           frame_complete = false;
+          partial_mode = false;
+          expected_bytes = FRAME_BYTES;
           if (total != FRAME_BYTES) {
             Serial.printf("  reject: bad total %u (expected %u)\n",
                           (unsigned)total, (unsigned)FRAME_BYTES);
+            expected_bytes = 0;
             return;
           }
         }
+        if (expected_bytes == 0) return;
         if (index + len > FRAME_BYTES) return;
         memcpy(frame + index, data, len);
         received = index + len;
         if (received == FRAME_BYTES) {
           frame_complete = true;
           Serial.println("body: 48000B received");
+        }
+      });
+
+  server.on(
+      "/partial", HTTP_POST,
+      [](AsyncWebServerRequest* req) {
+        Serial.printf("POST /partial: complete=%d received=%u\n",
+                      (int)frame_complete, (unsigned)received);
+        if (!frame_complete) {
+          req->send(400, "text/plain", "incomplete");
+          return;
+        }
+        frame_complete = false;
+        pending = true;
+        req->send(200, "text/plain", "ok");
+      },
+      nullptr,
+      [](AsyncWebServerRequest* req, uint8_t* data, size_t len,
+         size_t index, size_t total) {
+        if (index == 0) {
+          received = 0;
+          frame_complete = false;
+          partial_mode = false;
+          expected_bytes = 0;
+          const AsyncWebHeader* h = req->getHeader("X-Region");
+          if (!h) {
+            Serial.println("partial: missing X-Region");
+            return;
+          }
+          int x, y, w, hgt;
+          if (sscanf(h->value().c_str(), "%d,%d,%d,%d", &x, &y, &w, &hgt) != 4) {
+            Serial.printf("partial: bad X-Region: %s\n", h->value().c_str());
+            return;
+          }
+          if (x < 0 || y < 0 || w <= 0 || hgt <= 0 ||
+              x + w > 800 || y + hgt > 480 ||
+              (x % 8) != 0 || (w % 8) != 0) {
+            Serial.printf("partial: bad region %d,%d,%d,%d\n", x, y, w, hgt);
+            return;
+          }
+          size_t need = (size_t)w * hgt / 8;
+          if (total != need || need > FRAME_BYTES) {
+            Serial.printf("partial: size mismatch total=%u expected=%u\n",
+                          (unsigned)total, (unsigned)need);
+            return;
+          }
+          region_x = x; region_y = y; region_w = w; region_h = hgt;
+          partial_mode = true;
+          expected_bytes = need;
+          Serial.printf("partial body start: %d,%d,%d,%d (%uB)\n",
+                        x, y, w, hgt, (unsigned)need);
+        }
+        if (expected_bytes == 0) return;
+        if (index + len > expected_bytes) return;
+        memcpy(frame + index, data, len);
+        received = index + len;
+        if (received == expected_bytes) {
+          frame_complete = true;
+          Serial.printf("partial body: %uB received\n", (unsigned)received);
         }
       });
 
@@ -220,7 +300,8 @@ void loop() {
   scanButtons();
   if (pending) {
     pending = false;
-    renderFrame();
+    if (partial_mode) renderPartial();
+    else renderFrame();
   }
   delay(5);
 }
