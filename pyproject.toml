@@ -1,0 +1,102 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "einky-launcher"
+version = "0.1.0"
+description = "First-boot launcher/dashboard for the Einky e-paper handheld: game library + system settings."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+# einky-runtime supplies the panel driver, frame dispatch, keymap, and input
+# forwarding. It is a sibling repo installed editable in dev (see Makefile) and a
+# Buildroot package (inky-runtime) on device; it is never fetched from PyPI.
+dependencies = [
+    "pillow>=10.2",
+    "einky-runtime",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.4",
+    "mypy>=1.10",
+    "pytest>=8.0",
+    "numpy>=1.26",
+    "types-Pillow",
+]
+
+[project.scripts]
+inky-launcher = "launcher.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+launcher = ["assets/fonts/*.ttf", "assets/icons/*.png"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests", "tools"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",  # pycodestyle / pyflakes
+    "I",            # isort
+    "B",            # bugbear
+    "UP",           # pyupgrade
+    "SIM",          # simplify
+    "RUF",          # ruff-specific
+    "N",            # pep8-naming
+]
+ignore = [
+    "E501",  # line length handled by formatter
+]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+# The device and dev hosts run CPython 3.14; 3.12 is the floor that can parse
+# modern numpy's stubs (they use the 3.12 `type` statement). Source stays
+# 3.11-compatible — ruff's py311 target enforces that separately.
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_return_any = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+no_implicit_optional = true
+mypy_path = "src"
+namespace_packages = true
+explicit_package_bases = true
+
+# The runtime packages (frame_processor/input/spi_driver) are type-hinted but
+# ship no py.typed marker, and numpy's stubs use 3.12+ syntax our py311 target
+# can't parse. Treat all of them as opaque at the boundary rather than analyzing
+# their internals.
+[[tool.mypy.overrides]]
+module = [
+    "gpiozero",
+    "gpiozero.*",
+    "spi_driver",
+    "spi_driver.*",
+    "_spi_driver",
+    "frame_processor",
+    "frame_processor.*",
+    "input",
+    "input.*",
+    "numpy",
+    "numpy.*",
+]
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "hw: tests that require real hardware (skipped in CI)",
+]
