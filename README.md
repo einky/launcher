@@ -32,7 +32,7 @@ GPIO / TCP:5334 / stdin ─► event queue ─► main loop ─► Navigator/Scr
 | Layer | Module | Notes |
 |-------|--------|-------|
 | Display | `display/` | `Canvas` composites a frame; `RefreshPolicy` picks partial vs full; backends: `SpiBackend`, `TcpBackend` (preview), `PngBackend` (tests). |
-| Input | `buttons/` | `GpioSource` (gpiozero), `TcpSource` (ascii names on :5334), `StdinSource`. Names validated against the runtime keymap. |
+| Input | `buttons/` | `GpioSource` (python-gpiod via the runtime's `GpioButtonReader`), `TcpSource` (ascii names on :5334), `StdinSource`. Names validated against the runtime keymap. |
 | UI | `ui/` | `Screen`/`Navigator` stack + `ListView`/`Dialog`/`StatusBar`/`Footer` widgets. Pure black/white. |
 | Games | `games/` | scan `EINKY_GAMES_DIR`, optional `inky-manifest.toml`, dithered cover cache. |
 | Screens | `screens/` | `LibraryScreen`, `SettingsMenuScreen`, settings pages. |

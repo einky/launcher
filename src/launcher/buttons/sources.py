@@ -14,7 +14,7 @@ import socket
 import sys
 import threading
 
-from input.keymap import BUTTON_MAP, DEBOUNCE_SECONDS
+from input.keymap import BUTTON_MAP
 
 from launcher.config import AppConfig
 from launcher.events import ButtonEvent, Event, HoldEvent
@@ -112,41 +112,36 @@ class TcpSource:
 
 
 class GpioSource:
-    """Read the 7 GPIO buttons via gpiozero and emit press / hold events."""
+    """Read the 7 GPIO buttons via the runtime's gpiod reader; emit press / hold events.
+
+    The reader lives in the runtime (``input.gpio_reader``) so both consumers of
+    the buttons — this source and the runtime's own ``inky-input`` — share one
+    chardev implementation (ADR 0008). Holding ``start`` for ``HOLD_SECONDS``
+    emits a ``HoldEvent`` in addition to the press, as before.
+    """
 
     def __init__(self, out: queue.Queue[Event]) -> None:
         self._out = out
-        self._buttons: list[object] = []
+        self._reader: object | None = None
 
     def start(self) -> None:
-        from gpiozero import Button
+        from input.gpio_reader import GpioButtonReader
 
-        for b in BUTTON_MAP:
-            btn = Button(b.gpio, pull_up=True, bounce_time=DEBOUNCE_SECONDS, hold_time=HOLD_SECONDS)
-            btn.when_pressed = self._on_press(b.name)
-            if b.name == HOLD_BUTTON:
-                btn.when_held = self._on_hold(b.name)
-            self._buttons.append(btn)
-            log.info("bound GPIO %d -> %s", b.gpio, b.name)
+        reader = GpioButtonReader(
+            on_press=lambda b: self._out.put(ButtonEvent(b.name)),
+            on_hold=lambda b: self._out.put(HoldEvent(b.name)),
+            hold_button=HOLD_BUTTON,
+            hold_seconds=HOLD_SECONDS,
+        )
+        reader.start()
+        self._reader = reader
+        log.info("bound %d GPIO buttons", len(BUTTON_MAP))
 
     def stop(self) -> None:
-        for btn in self._buttons:
-            close = getattr(btn, "close", None)
-            if callable(close):
-                close()
-        self._buttons.clear()
-
-    def _on_press(self, name: str):  # type: ignore[no-untyped-def]
-        def _cb() -> None:
-            self._out.put(ButtonEvent(name))
-
-        return _cb
-
-    def _on_hold(self, name: str):  # type: ignore[no-untyped-def]
-        def _cb() -> None:
-            self._out.put(HoldEvent(name))
-
-        return _cb
+        reader = self._reader
+        if reader is not None:
+            reader.stop()  # type: ignore[attr-defined]
+            self._reader = None
 
 
 def _emit(out: queue.Queue[Event], name: str) -> None:
