@@ -107,7 +107,14 @@ class GameFrameReceiver:
             return
         self._frame_count += 1
         full = self._frame_count % self._full_every == 0
-        self._backend.show(packed, full=full)
+        # A misbehaving backend (a preview client that vanished mid-send, an SPI
+        # glitch) must never kill the receiver thread and freeze the panel for the
+        # rest of the game: drop the frame and keep serving. TcpBackend already
+        # swallows a gone client; this covers the other backends too.
+        try:
+            self._backend.show(packed, full=full)
+        except OSError as e:
+            log.warning("display backend rejected a game frame (%s); dropping", e)
 
     def _recv_exact(self, conn: socket.socket, n: int) -> bytes | None:
         buf = bytearray()

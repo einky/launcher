@@ -18,22 +18,23 @@ terminal stays free for the serial console.
 (so it can be started before/alongside QEMU) and reconnects when the stream
 drops (e.g. the launcher supervisor restarts it after a game exits).
 
-Wire format (little-endian): b"EINK" | u32 width | u32 height | packed 1-bit.
+The frame wire protocol lives in ``frame_stream`` (shared with the e2e test);
+this module only adds the Tk window and the keyboard->button forwarding.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import queue
 import socket
-import struct
 import threading
 import time
 import tkinter as tk
 
 from PIL import Image, ImageTk
 
-MAGIC = b"EINK"
+from frame_stream import read_frame  # sibling module (tools/ is on sys.path when run as a script)
 
 # Tk keysym -> launcher button name. Mirrors tools/send_input.py's bindings.
 _KEYSYMS = {
@@ -53,30 +54,11 @@ _KEYSYMS = {
 }
 
 
-def _recv_exact(sock: socket.socket, n: int) -> bytes:
-    buf = bytearray()
-    while len(buf) < n:
-        chunk = sock.recv(n - len(buf))
-        if not chunk:
-            raise ConnectionError("frame server closed the connection")
-        buf += chunk
-    return bytes(buf)
-
-
-def _read_frame(sock: socket.socket) -> Image.Image:
-    header = _recv_exact(sock, 12)
-    if header[:4] != MAGIC:
-        raise ValueError(f"bad magic {header[:4]!r}")
-    width, height = struct.unpack("<II", header[4:12])
-    packed = _recv_exact(sock, height * (width // 8))
-    return Image.frombytes("1", (width, height), packed)
-
-
 def _reader(
     host: str,
     port: int,
     wait: bool,
-    out: "queue.Queue[tuple[str, object]]",
+    out: queue.Queue[tuple[str, object]],
     stop: threading.Event,
 ) -> None:
     """Background frame reader: connects (retrying if ``wait``), pushes decoded
@@ -100,14 +82,12 @@ def _reader(
         out.put(("status", f"connected to frame server {host}:{port}; waiting for frames…"))
         try:
             while not stop.is_set():
-                out.put(("frame", _read_frame(sock)))
+                out.put(("frame", read_frame(sock).to_image()))
         except (ConnectionError, ValueError, OSError) as e:
             out.put(("status", f"stream ended: {e}"))
         finally:
-            try:
+            with contextlib.suppress(OSError):
                 sock.close()
-            except OSError:
-                pass
         if not wait:
             out.put(("fatal", "stream ended"))
             return
@@ -119,10 +99,17 @@ def main() -> int:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=5333)
     ap.add_argument("--scale", type=int, default=1)
-    ap.add_argument("--wait", action="store_true",
-                    help="retry until the launcher is up, and reconnect if the stream drops")
-    ap.add_argument("--input-port", type=int, default=0,
-                    help="forward key presses to the launcher TcpSource on this port (e.g. 5334)")
+    ap.add_argument(
+        "--wait",
+        action="store_true",
+        help="retry until the launcher is up, and reconnect if the stream drops",
+    )
+    ap.add_argument(
+        "--input-port",
+        type=int,
+        default=0,
+        help="forward key presses to the launcher TcpSource on this port (e.g. 5334)",
+    )
     args = ap.parse_args()
 
     root = tk.Tk()
@@ -139,12 +126,16 @@ def main() -> int:
             s = socket.create_connection((args.host, args.input_port), timeout=2)
             s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             state["input_sock"] = s
-            print(f"input -> {args.host}:{args.input_port} (arrows/wasd, j=a k=b Enter=start, h=hold-start)")
+            print(
+                f"input -> {args.host}:{args.input_port} (arrows/wasd, j=a k=b Enter=start, h=hold-start)"
+            )
         except OSError as e:
             state["input_sock"] = None
-            print(f"input server {args.host}:{args.input_port} not reachable ({e}); will retry on next keypress")
+            print(
+                f"input server {args.host}:{args.input_port} not reachable ({e}); will retry on next keypress"
+            )
 
-    def on_key(event: "tk.Event") -> None:
+    def on_key(event: tk.Event) -> None:
         name = _KEYSYMS.get(event.keysym)
         if not name:
             return
@@ -157,10 +148,8 @@ def main() -> int:
         try:
             s.sendall((name + "\n").encode("ascii"))  # type: ignore[union-attr]
         except OSError:
-            try:
+            with contextlib.suppress(OSError):
                 s.close()  # type: ignore[union-attr]
-            except OSError:
-                pass
             state["input_sock"] = None
 
     if args.input_port:
@@ -168,7 +157,7 @@ def main() -> int:
         connect_input()
 
     # --- frame reader thread + non-blocking Tk drain -----------------------
-    frame_q: "queue.Queue[tuple[str, object]]" = queue.Queue(maxsize=8)
+    frame_q: queue.Queue[tuple[str, object]] = queue.Queue(maxsize=8)
     stop = threading.Event()
     reader = threading.Thread(
         target=_reader, args=(args.host, args.port, args.wait, frame_q, stop), daemon=True
@@ -207,10 +196,8 @@ def main() -> int:
         stop.set()
         s = state.get("input_sock")
         if s is not None:
-            try:
+            with contextlib.suppress(OSError):
                 s.close()  # type: ignore[union-attr]
-            except OSError:
-                pass
     return 0
 
 

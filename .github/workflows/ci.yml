@@ -1,0 +1,52 @@
+# launcher CI: fast lint+test on every change, plus the emulator image + A1
+# built with THIS launcher branch (so a launcher change that breaks the boot or
+# the game session fails here, not only on device). The image job is skippable
+# with a `docs-only` label.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test:
+    name: make lint + make test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout launcher
+        uses: actions/checkout@v4
+        with:
+          path: launcher
+      # runtime is an editable sibling dependency. Check out its DEFAULT branch:
+      # a launcher PR does not imply a runtime branch of the same name.
+      - name: Checkout runtime (sibling dependency)
+        uses: actions/checkout@v4
+        with:
+          repository: einky/runtime
+          path: runtime
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: make setup
+        working-directory: launcher
+        run: make setup
+      - name: make lint
+        working-directory: launcher
+        run: make lint
+      - name: make test
+        working-directory: launcher
+        run: make test
+
+  image-e2e:
+    name: emulator image + A1
+    needs: lint-test
+    if: ${{ github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'docs-only') }}
+    uses: einky/buildroot_os/.github/workflows/image-e2e.yml@main
+    with:
+      launcher_ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # buildroot_os / runtime / meta default to main.
+    secrets: inherit
