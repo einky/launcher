@@ -106,7 +106,10 @@ class GameFrameReceiver:
             log.warning("dropping unreadable game frame: %s", e)
             return
         self._frame_count += 1
-        full = self._frame_count % self._full_every == 0
+        # The first game frame replaces the whole screen (the "Starting…" page →
+        # the game world), so the library→game handoff is a full refresh; after
+        # that, every full_refresh_every-th frame clears accumulated ghosting.
+        full = self._frame_count == 1 or self._frame_count % self._full_every == 0
         # A misbehaving backend (a preview client that vanished mid-send, an SPI
         # glitch) must never kill the receiver thread and freeze the panel for the
         # rest of the game: drop the frame and keep serving. TcpBackend already

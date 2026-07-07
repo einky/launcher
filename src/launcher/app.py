@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import queue
+from dataclasses import replace
 
 from launcher.config import AppConfig
 from launcher.display.backend import DisplayBackend
@@ -157,7 +158,11 @@ class App:
         from launcher.screens.game import GameErrorScreen, StartingScreen
 
         self._show(StartingScreen(game.title), full=True)  # immediate feedback
-        session = GameSession(self.backend, self.queue, game, self._game_cfg)
+        # The ghost budget is user-tunable (Settings → Display); capture the
+        # current value at launch so the in-game receiver honours it like the
+        # menu policy does, not the boot-time default.
+        cfg = replace(self._game_cfg, full_refresh_every=self.settings.full_refresh_every)
+        session = GameSession(self.backend, self.queue, game, cfg)
         try:
             session.start()
         except (OSError, RuntimeError):

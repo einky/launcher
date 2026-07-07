@@ -34,6 +34,31 @@ def test_change_refresh_interval_persists_and_applies(app_factory: AppFactory) -
     assert decisions[-1] is True and not any(decisions[:-1])
 
 
+def test_tuned_refresh_interval_reaches_game_session(
+    app_factory: AppFactory, monkeypatch: object
+) -> None:
+    """The in-game ghost budget honours the user-tuned setting, not the boot default."""
+    import launcher.app as app_mod
+
+    captured: dict[str, int] = {}
+
+    class StubSession:
+        def __init__(self, backend: object, queue: object, game: object, cfg: object) -> None:
+            self.game = game
+            captured["full_refresh_every"] = cfg.full_refresh_every  # type: ignore[attr-defined]
+
+        def start(self) -> None: ...
+        def stop(self) -> None: ...
+
+    monkeypatch.setattr(app_mod, "GameSession", StubSession)  # type: ignore[attr-defined]
+    app, _ = app_factory(["the_question"])
+    app.boot()
+    app.settings.full_refresh_every = 7  # user tuning, differs from the default 30
+    app.dispatch(ButtonEvent("a"))  # launch the selected game from the library
+
+    assert captured["full_refresh_every"] == 7
+
+
 def test_toggle_cover_dither_persists(app_factory: AppFactory) -> None:
     app, _ = app_factory(["the_question"])
     _open_display_settings(app)
