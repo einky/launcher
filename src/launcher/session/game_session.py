@@ -63,6 +63,42 @@ class GameLaunchConfig:
         )
 
 
+def spawn_game(game: Game, cfg: GameLaunchConfig) -> subprocess.Popen[bytes]:
+    """Spawn a game's process group with the engine-capture environment.
+
+    Shared by live sessions and the prewarm path, so a prewarmed process is
+    byte-for-byte the process a session would have spawned.
+    """
+    env = {
+        **os.environ,
+        "DISPLAY": cfg.xvfb_display,
+        "LIBGL_ALWAYS_SOFTWARE": "1",
+        "SDL_AUDIODRIVER": "dummy",
+        "RENPY_EINK_SOCKET": cfg.eink_socket,
+        "RENPY_INPUT_SOCKET": cfg.input_socket,
+    }
+    cmd = [cfg.python_bin, cfg.renpy_bin, str(game.path)]
+    log.info("launching game %s: %s", game.slug, " ".join(cmd))
+    return spawn_group(cmd, env, cfg.log_dir / f"{game.slug}.log")
+
+
+@dataclass
+class PrewarmedGame:
+    """A game process booted in the background, waiting to be adopted.
+
+    Its engine-capture hook has no receiver socket to connect to yet, so it
+    runs invisibly; adoption (``GameSession(..., adopt_proc=...)``) binds the
+    receiver and the hook's reconnect logic delivers the current frame.
+    """
+
+    game: Game
+    proc: subprocess.Popen[bytes]
+
+    @property
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+
 class GameSession:
     def __init__(
         self,
@@ -70,6 +106,7 @@ class GameSession:
         out_queue: queue.Queue[Event],
         game: Game,
         cfg: GameLaunchConfig,
+        adopt_proc: subprocess.Popen[bytes] | None = None,
     ) -> None:
         self.game = game
         self._out = out_queue
@@ -77,6 +114,7 @@ class GameSession:
         self._receiver = GameFrameReceiver(backend, cfg.eink_socket, cfg.full_refresh_every)
         self._sender = NetInputSender(cfg.input_socket)
         self._proc: subprocess.Popen[bytes] | None = None
+        self._adopt = adopt_proc
         self._started_at = 0.0
         self._watcher: threading.Thread | None = None
         self._stopped = False
@@ -84,19 +122,18 @@ class GameSession:
     def start(self) -> None:
         """Bring up the receiver + Xvfb + game process, and start watching it."""
         self._receiver.start()
-        if self._cfg.spawn_xvfb:
-            ensure_xvfb(self._cfg.xvfb_display)
-        env = {
-            **os.environ,
-            "DISPLAY": self._cfg.xvfb_display,
-            "LIBGL_ALWAYS_SOFTWARE": "1",
-            "SDL_AUDIODRIVER": "dummy",
-            "RENPY_EINK_SOCKET": self._cfg.eink_socket,
-            "RENPY_INPUT_SOCKET": self._cfg.input_socket,
-        }
-        cmd = [self._cfg.python_bin, self._cfg.renpy_bin, str(self.game.path)]
-        log.info("launching game %s: %s", self.game.slug, " ".join(cmd))
-        self._proc = spawn_group(cmd, env, self._cfg.log_dir / f"{self.game.slug}.log")
+        if self._adopt is not None and self._adopt.poll() is None:
+            # Prewarmed process: already booted (or booting) under Xvfb. The
+            # receiver we just bound is what its push hook keeps retrying, so
+            # the current frame arrives without a fresh engine start.
+            log.info("adopting prewarmed game %s (pid %d)", self.game.slug, self._adopt.pid)
+            self._proc = self._adopt
+        else:
+            if self._adopt is not None:
+                log.warning("prewarmed game %s died before launch; spawning fresh", self.game.slug)
+            if self._cfg.spawn_xvfb:
+                ensure_xvfb(self._cfg.xvfb_display)
+            self._proc = spawn_game(self.game, self._cfg)
         self._started_at = monotonic()
         self._watcher = threading.Thread(target=self._watch, name="game-watch", daemon=True)
         self._watcher.start()

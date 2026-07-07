@@ -32,6 +32,9 @@ class AppConfig:
     png_out_dir: Path
     full_refresh_every: int
     allow_power: bool
+    # Slug of a game to boot invisibly in the background so pressing Play
+    # adopts the already-running process (demo/kiosk snappiness). Unset = off.
+    prewarm_game: str | None = None
 
     @classmethod
     def from_env(cls) -> AppConfig:
@@ -49,4 +52,5 @@ class AppConfig:
             png_out_dir=Path(_env("EINKY_PNG_DIR", str(state_dir / "frames"))),
             full_refresh_every=int(_env("EINKY_FULL_REFRESH_EVERY", str(FULL_REFRESH_EVERY))),
             allow_power=_env("EINKY_ALLOW_POWER", "0") == "1",
+            prewarm_game=_env("EINKY_PREWARM_GAME", "") or None,
         )

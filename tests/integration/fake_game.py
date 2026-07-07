@@ -18,6 +18,9 @@ on command for the fault-injection suite (rather than N fake games):
     noinput    like ``frames``; named for the test whose point is that this
                script never binds the input socket, so forwarded presses have
                nowhere to go
+    prewarm    boot with NO receiver bound (the launcher prewarm case): wait up
+               to ~60 s for the socket to appear, then push one frame -- the
+               real eink hook's cache-and-resend-on-connect behaviour
 """
 
 from __future__ import annotations
@@ -42,9 +45,9 @@ def _png(size: tuple[int, int] = (800, 480), color: tuple[int, int, int] = (0, 0
     return buf.getvalue()
 
 
-def _connect(path: str) -> socket.socket:
+def _connect(path: str, tries: int = 200) -> socket.socket:
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    for _ in range(200):  # ~4 s of 20 ms polls -- the receiver binds before we spawn
+    for _ in range(tries):  # 20 ms polls; 200 ≈ 4 s (the receiver binds before we spawn)
         try:
             sock.connect(path)
             return sock
@@ -58,7 +61,9 @@ def _send_frame(sock: socket.socket, png: bytes) -> None:
 
 
 def _run_scenario(scenario: str, eink: str) -> None:
-    sock = _connect(eink)
+    # The prewarm scenario starts with no receiver bound and must survive until
+    # the launcher adopts it (binds the socket) -- poll for up to ~60 s.
+    sock = _connect(eink, tries=3000 if scenario == "prewarm" else 200)
     if scenario in ("frames", "noinput"):
         for color in ((0, 0, 0), (255, 255, 255), (0, 0, 0)):
             _send_frame(sock, _png(color=color))
@@ -77,6 +82,9 @@ def _run_scenario(scenario: str, eink: str) -> None:
         _send_frame(sock, _png(color=(255, 255, 255)))
     elif scenario == "wrongsize":
         _send_frame(sock, _png(size=(640, 360), color=(0, 0, 0)))  # not 800x480
+    elif scenario == "prewarm":
+        # Already connected by the long-poll below; push the "current screen".
+        _send_frame(sock, _png(color=(255, 255, 255)))
     else:  # pragma: no cover - guards a typo'd scenario in a test
         raise SystemExit(f"unknown FAKE_GAME_SCENARIO {scenario!r}")
 

@@ -43,7 +43,14 @@ def test_tuned_refresh_interval_reaches_game_session(
     captured: dict[str, int] = {}
 
     class StubSession:
-        def __init__(self, backend: object, queue: object, game: object, cfg: object) -> None:
+        def __init__(
+            self,
+            backend: object,
+            queue: object,
+            game: object,
+            cfg: object,
+            adopt_proc: object = None,
+        ) -> None:
             self.game = game
             captured["full_refresh_every"] = cfg.full_refresh_every  # type: ignore[attr-defined]
 
